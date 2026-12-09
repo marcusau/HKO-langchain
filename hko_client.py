@@ -2,15 +2,15 @@
 
 import requests
 
-from hko_config import HKO_DEFAULT_LANG, HKO_TIMEOUT_SECONDS, HKO_WEATHER_URL
+from config import settings
 
 
-def fetch_hko(data_type: str, lang: str = HKO_DEFAULT_LANG) -> dict:
+def fetch_hko(data_type: str, lang: str = settings.hko.default_lang) -> dict:
     """Return the JSON for one HKO dataset. Raises requests.RequestException on failure."""
     response = requests.get(
-        HKO_WEATHER_URL,
+        settings.hko.weather_url,
         params={"dataType": data_type, "lang": lang},
-        timeout=HKO_TIMEOUT_SECONDS,
+        timeout=settings.hko.timeout_seconds,
     )
     response.raise_for_status()
     return response.json()

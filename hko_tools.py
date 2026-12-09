@@ -6,14 +6,14 @@ from typing import Literal
 import requests
 from langchain.tools import tool
 
+from config import settings
 from hko_client import fetch_hko
-from hko_config import HKO_DEFAULT_LANG
 
 
 @tool
 def get_hk_weather(
     data_type: Literal["rhrread", "flw", "fnd", "warnsum", "warningInfo", "swt"],
-    lang: Literal["en", "tc", "sc"] = HKO_DEFAULT_LANG,
+    lang: Literal["en", "tc", "sc"] = settings.hko.default_lang,
 ) -> str:
     """Get live Hong Kong weather data from the Hong Kong Observatory.
 
