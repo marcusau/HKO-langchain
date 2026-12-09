@@ -13,7 +13,7 @@ A LangChain study project. The main service is a **Hong Kong Observatory (HKO) w
 ## Hard rules
 
 1. **LangChain only. Do NOT use LangGraph.**
-   - Do not write `import langgraph` / `from langgraph...` in any new or edited code.
+   - Mainly use langchain over langgraph
    - Do not build `StateGraph`, nodes, edges, or custom graphs.
    - Use LangChain's own API surface: `langchain.agents.create_agent`, `langchain.agents.middleware`, `langchain.tools.tool`, `langchain.chat_models.init_chat_model`, `langchain_core`, `langchain_openai`, `langchain_openrouter`.
    - If a task seems to need LangGraph, stop and ask the user instead of adding it.
@@ -27,8 +27,9 @@ The HKO service is split into small layers. Keep LangChain code out of the HTTP 
 
 | File | Role |
 | --- | --- |
-| `hko_config.py` | Constants: `HKO_WEATHER_URL`, `HKO_TIMEOUT_SECONDS` (10), `HKO_DEFAULT_LANG` (`"en"`). |
-| `hko_client.py` | Plain `requests` client. `fetch_hko(data_type, lang)` returns JSON and raises `requests.RequestException` on failure. **No LangChain code here.** |
+| `config.toml` | All non-secret settings: `[llm]` (base_url, model, temperature), `[agent]` (keep_turns, system_prompt), `[hko]` (weather_url, timeout_seconds, default_lang), `[langsmith]` (tracing). Never put secrets here. |
+| `config.py` | The only module that reads `config.toml` and `.env`. Validates them with pydantic (unknown keys are rejected) and exposes a frozen `settings` object. Other modules do `from config import settings`; they never read files or `os.environ` themselves. |
+| `hko_client.py` | Plain `requests` client using `settings.hko`. `fetch_hko(data_type, lang)` returns JSON and raises `requests.RequestException` on failure. **No LangChain code here.** |
 | `hko_tools.py` | LangChain tool `get_hk_weather` (`@tool`). Wraps `fetch_hko`, returns a JSON string with `ensure_ascii=False`. On request errors it returns an error string for the model instead of raising. |
 
 ### HKO tool: `get_hk_weather(data_type, lang)`
@@ -48,19 +49,20 @@ When adding a tool, follow the same pattern: a thin `@tool` wrapper in `hko_tool
 
 ### Agent behavior
 
-- System prompt: for any Hong Kong weather question, call `get_hk_weather` and answer only from the data it returns.
-- `keep_recent` is a `@wrap_model_call` middleware. It trims what the model sees to the **previous turn plus the current turn**. It cuts by `human` message boundaries, not by message count, so a tool-using turn is never split (an `AIMessage` with `tool_calls` must stay with its `ToolMessage`). The stored history stays complete.
+- System prompt (`[agent] system_prompt`): for any Hong Kong weather question, call `get_hk_weather` and answer only from the data it returns.
+- `keep_recent` is a `@wrap_model_call` middleware. It trims what the model sees to the last `keep_turns` turns (default 2: **previous turn plus the current turn**). It cuts by `human` message boundaries, not by message count, so a tool-using turn is never split (an `AIMessage` with `tool_calls` must stay with its `ToolMessage`). The stored history stays complete.
 - Conversations are separated by `config = {"configurable": {"thread_id": ...}}`.
 
-## Environment variables (`.env`)
+## Configuration
 
-Loaded with `load_dotenv(override=True)`.
+Non-secret settings go in `config.toml`; secrets go in `.env`. Both are loaded only by `config.py`.
 
-- `OPENROUTER_API_KEY`
-- `OPENROUTER_BASE_URL`
-- `OPENROUTER_MODEL` (OpenRouter model slug)
-- `TAVILY_API_KEY`
-- LangSmith tracing is switched off in the scripts (`LANGSMITH_TRACING=false`). Set this **after** `load_dotenv`, because `override=True` would otherwise reset it.
+`.env` (loaded with `load_dotenv(override=True)`):
+
+- `OPENROUTER_API_KEY` (required), `TAVILY_API_KEY` (optional). Held as `SecretStr`; call `.get_secret_value()` only where the key is passed to a client.
+- `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` (optional): read directly from the environment by the LangSmith SDK, not part of `Settings`.
+- `.env` holds only these keys (see `.env.example`). Model, base URL and every other setting come only from `config.toml`; there is no `.env` override.
+- `config.py` sets `LANGSMITH_TRACING` from `[langsmith] tracing` **after** `load_dotenv`, because `override=True` would otherwise reset it.
 
 ## Commands
 
