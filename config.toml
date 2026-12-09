@@ -1,0 +1,22 @@
+# Non-secret settings. Secrets (API keys) live in .env, never here.
+# Loaded and validated by config.py; other modules import `settings` from there.
+
+[llm]
+base_url = "https://openrouter.ai/api/v1"
+model = "deepseek/deepseek-chat" # OpenRouter model slug
+temperature = 0.2            # low: answers should stick to the HKO data
+
+[agent]
+keep_turns = 2 # turns the model sees: previous turn + current turn
+system_prompt = """\
+You are a helpful assistant. For any question about Hong Kong weather, \
+call get_hk_weather and answer only from the data it returns."""
+
+[hko]
+# Hong Kong Observatory Open Data API. No API key needed.
+weather_url = "https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
+timeout_seconds = 10
+default_lang = "en" # "en", "tc" (繁體中文) or "sc" (简体中文)
+
+[langsmith]
+tracing = false
