@@ -34,17 +34,22 @@ agent = create_agent(
 )
 
 
-config = {"configurable": {"thread_id": "abc123"}}
-result = agent.invoke(
-    {"messages": [{"role": "user", "content": "Hi, my name is Marcus"}]}, config
-)
-print(result["messages"][-1].content, "\n")
+def main() -> None:
+    config = {"configurable": {"thread_id": "abc123"}}
+    result = agent.invoke(
+        {"messages": [{"role": "user", "content": "Hi, my name is Marcus"}]}, config
+    )
+    print(result["messages"][-1].content, "\n")
 
-question = "What's the weather in Hong Kong now? Any warnings?"
-result = agent.invoke({"messages": [{"role": "user", "content": question}]}, config)
-print(result["messages"][-1].content, "\n")
+    question = "What's the weather in Hong Kong now? Any warnings?"
+    result = agent.invoke({"messages": [{"role": "user", "content": question}]}, config)
+    print(result["messages"][-1].content, "\n")
+
+    # full stored history
+    for msg in agent.get_state(config).values["messages"]:
+        print(f"{msg.type}: {msg.content}")
 
 
-# full stored history
-for msg in agent.get_state(config).values["messages"]:
-    print(f"{msg.type}: {msg.content}")
+# Guarded so other modules can import `agent` without triggering LLM calls.
+if __name__ == "__main__":
+    main()
