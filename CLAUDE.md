@@ -30,7 +30,8 @@ The HKO service is split into small layers. Keep LangChain code out of the HTTP 
 | `config.toml` | All non-secret settings: `[llm]` (base_url, model, temperature), `[agent]` (keep_turns, system_prompt), `[hko]` (weather_url, timeout_seconds, default_lang), `[langsmith]` (tracing). Never put secrets here. |
 | `config.py` | The only module that reads `config.toml` and `.env`. Validates them with pydantic (unknown keys are rejected) and exposes a frozen `settings` object. Other modules do `from config import settings`; they never read files or `os.environ` themselves. |
 | `hko_client.py` | Plain `requests` client using `settings.hko`. `fetch_hko(data_type, lang)` returns JSON and raises `requests.RequestException` on failure. **No LangChain code here.** |
-| `hko_tools.py` | LangChain tool `get_hk_weather` (`@tool`). Wraps `fetch_hko`, returns a JSON string with `ensure_ascii=False`. On request errors it returns an error string for the model instead of raising. |
+| `hko_format.py` | Pure functions that trim raw HKO JSON into short text for the model. `slim(data_type, data)` is the entry point; `DATASETS` maps each `data_type` to a `Dataset(slim, empty_message)`. Access is strict (`data["key"]`), so a format change raises `KeyError`/`TypeError`; `.get()` only for genuinely optional fields, each with a comment. Only trim and lay out, never interpret (e.g. no "will it rain?" keyword checks). **No HTTP or LangChain code here.** |
+| `hko_tools.py` | LangChain tool `get_hk_weather` (`@tool`). Calls `fetch_hko`, then `slim`, and returns the trimmed text. On request errors it returns an error string. If `slim` raises (HKO format changed), it logs a warning and returns `RAW_FALLBACK_NOTE` plus the raw JSON (`ensure_ascii=False`), so the model can still answer. |
 
 ### HKO tool: `get_hk_weather(data_type, lang)`
 
@@ -43,9 +44,17 @@ The HKO service is split into small layers. Keep LangChain code out of the HTTP 
 - `warningInfo`: full text of warnings in force
 - `swt`: special weather tips
 
-`lang` is `en`, `tc` (Traditional Chinese) or `sc` (Simplified Chinese). The model should match the user's language. An empty response from a warning dataset means no warning is in force.
+`lang` is `en`, `tc` (Traditional Chinese) or `sc` (Simplified Chinese). The model should match the user's language. An empty response from a warning or tips dataset (`{}` or `{"swt": []}`) means nothing is in force; `slim` turns it into that dataset's `empty_message`.
 
-When adding a tool, follow the same pattern: a thin `@tool` wrapper in `hko_tools.py`, with the HTTP logic in `hko_client.py`. The docstring is what the model sees, so keep each argument documented.
+When adding a tool, follow the same pattern: a thin `@tool` wrapper in `hko_tools.py`, with the HTTP logic in `hko_client.py` and any trimming in `hko_format.py`. The docstring is what the model sees, so keep each argument documented.
+
+When adding a `data_type`: save real `en` and `tc` responses to `tests/fixtures/<dataType>_<lang>.json` first, write the slim function from the real shape, add it to `DATASETS`, and add tests that assert actual values.
+
+### Tests
+
+- `tests/fixtures/`: real HKO responses (see its `README.md` for dates and gaps). `warningInfo`, `swt` and the `rhrread` UV reading have no real non-empty sample yet; their tests use assumed shapes and say so. Replace them with real fixtures when a warning or tip is in force.
+- Tests are offline: `test_hko_tools.py` replaces `fetch_hko` with `monkeypatch` and calls `get_hk_weather.func`, not `.invoke()`, so nothing is traced to LangSmith.
+- `tests/conftest.py` sets a placeholder `OPENROUTER_API_KEY` so `config.py` imports without a `.env`.
 
 ### Agent behavior
 
@@ -69,6 +78,7 @@ Non-secret settings go in `config.toml`; secrets go in `.env`. Both are loaded o
 ```bash
 uv sync                  # install dependencies
 uv run ruff check .      # lint
+uv run pytest            # offline tests (fixtures in tests/fixtures, no network or LLM)
 ```
 
 ## Code style
