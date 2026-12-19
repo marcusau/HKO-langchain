@@ -35,6 +35,14 @@ def keep_recent(request, handler):
     return handler(request.override(messages=request.messages[start:]))
 
 
+@wrap_model_call
+def log_model_call(request: ModelRequest, handler):
+    """Log each model call after trimming the conversation history."""
+    logger = structlog.get_logger()
+    logger.info("model_call_started", message_count=len(request.messages))
+    return handler(request)
+
+
 chat_llm = init_chat_model(
     settings.llm.model,  # OpenRouter's model slug
     model_provider="openai",  # use the OpenAI-compatible client
@@ -47,7 +55,7 @@ tools = [get_hk_weather, get_available_stations]
 agent = create_agent(
     chat_llm,
     tools=tools,
-    middleware=[hong_kong_prompt, keep_recent],
+    middleware=[hong_kong_prompt, keep_recent, log_model_call],
     checkpointer=InMemorySaver(),
 )
 
