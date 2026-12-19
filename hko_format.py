@@ -44,44 +44,84 @@ def _rain_amount(entry: dict) -> str:
     return str(entry["max"])
 
 
-def slim_rhrread(data: dict) -> str:
-    """Current weather report: readings by station or district, plus any notices."""
-    lines = [f"Updated: {data['updateTime']}"]
+def extract_stations(data: dict) -> dict[str, list[str]]:
+    """List available rhrread stations and rainfall districts by reading type."""
+    uvindex = data["uvindex"]
+    uv_readings = [] if uvindex == "" else uvindex["data"]
 
-    temperature = data["temperature"]["data"]
+    return {
+        "temperature": [entry["place"] for entry in data["temperature"]["data"]],
+        "humidity": [entry["place"] for entry in data["humidity"]["data"]],
+        "rainfall": [
+            entry["place"]
+            for entry in data["rainfall"]["data"]
+            if entry["main"] != "TRUE"
+        ],
+        "uvindex": [entry["place"] for entry in uv_readings],
+    }
+
+
+def slim_rhrread(data: dict, stations: list[str] | None = None) -> str:
+    """Match HKO station and rainfall district names exactly, keeping general notices."""
+    lines = [f"Updated: {data['updateTime']}"]
+    names = set(stations) if stations is not None else None
+    if names is not None and (not names or any(not name.strip() for name in names)):
+        return "Specify one or more district or station names."
+
+    def select(entries: list[dict]) -> list[dict]:
+        if names is None:
+            return entries
+        return [entry for entry in entries if entry["place"] in names]
+
+    temperature = select(data["temperature"]["data"])
     if temperature:
         unit = temperature[0]["unit"]
         readings = ", ".join(f"{t['place']} {t['value']}" for t in temperature)
         lines.append(f"Temperature ({unit}): {readings}")
 
-    humidity = data["humidity"]["data"]
+    humidity = select(data["humidity"]["data"])
     if humidity:
         readings = ", ".join(f"{h['place']} {h['value']}%" for h in humidity)
         lines.append(f"Humidity: {readings}")
 
     rainfall = data["rainfall"]
+    gauges = select(rainfall["data"])
     # main == "TRUE" marks a gauge under maintenance, so it has no reading.
-    working = [r for r in rainfall["data"] if r["main"] != "TRUE"]
-    down = [r["place"] for r in rainfall["data"] if r["main"] == "TRUE"]
-    wet = [r for r in working if r["max"] > 0]
+    working = [r for r in gauges if r["main"] != "TRUE"]
+    down = [r["place"] for r in gauges if r["main"] == "TRUE"]
+    reported = [r for r in working if stations is not None or r["max"] > 0]
     period = f"{rainfall['startTime']} to {rainfall['endTime']}"
-    if wet:
-        amounts = ", ".join(f"{r['place']} {_rain_amount(r)}" for r in wet)
+    if reported:
+        amounts = ", ".join(f"{r['place']} {_rain_amount(r)}" for r in reported)
         lines.append(f"Rainfall {period} (mm): {amounts}")
-    else:
+    elif stations is None:
         lines.append(f"Rainfall {period}: none recorded in any district")
     if down:
         lines.append(f"Rain gauges under maintenance: {', '.join(down)}")
 
     # uvindex is "" when there is no reading (e.g. at night), otherwise a dict.
     uvindex = data["uvindex"]
-    if uvindex == "":
+    uv = select(uvindex["data"]) if uvindex != "" else []
+    if uvindex == "" and stations is None:
         lines.append("UV index: no reading (none is issued at night)")
-    else:
+    elif uv:
         readings = ", ".join(
-            f"{u['place']} {u['value']} ({u['desc']})" for u in uvindex["data"]
+            f"{u['place']} {u['value']} ({u['desc']})" for u in uv
         )
         lines.append(f"UV index ({uvindex['recordDesc']}): {readings}")
+
+    if names is not None:
+        # A gauge under maintenance is still a known location.
+        matched = {
+            entry["place"]
+            for group in (temperature, humidity, gauges, uv)
+            for entry in group
+        }
+        missing = names - matched
+        if missing:
+            lines.append(f"No matching HKO district or station for {', '.join(sorted(missing))}.")
+        if not matched:
+            return "\n".join(lines)
 
     for field, label in RHRREAD_TEXT_FIELDS.items():
         # Optional: some of these keys (e.g. specialWeatherTips) are left out when unused.
@@ -100,12 +140,35 @@ def _range(low: dict, high: dict) -> str:
     return f"{low['value']}-{high['value']}"
 
 
-def slim_fnd(data: dict) -> str:
-    """Nine-day forecast: one line per day. Icons, sea and soil temperature are dropped."""
+def slim_fnd(data: dict, days: int | None = None, date: str | None = None) -> str:
+    """Summarise the HKO nine-day forecast, one line per day.
+
+    Args:
+        data: Raw HKO nine-day forecast response.
+        days: Include the first N forecast days, or all days if None.
+        date: Select a single forecast date (YYYYMMDD). Cannot be combined with days.
+    """
+    if date is not None and days is not None:
+        return "Specify either date or days, not both."
+
     lines = [f"Updated: {data['updateTime']}"]
+    forecasts = data["weatherForecast"]
+    if date is not None:
+        selected = [day for day in forecasts if day["forecastDate"] == date]
+        if not selected:
+            lines.append(f"No forecast available for {date}.")
+            if forecasts:
+                lines.append(
+                    f"Available forecast dates: {forecasts[0]['forecastDate']} "
+                    f"to {forecasts[-1]['forecastDate']}."
+                )
+            return "\n".join(lines)
+    else:
+        selected = forecasts[:days]
+
     lines += [f"General situation: {text}" for text in _texts(data["generalSituation"])]
 
-    for day in data["weatherForecast"]:
+    for day in selected:
         temp_unit = day["forecastMaxtemp"]["unit"]
         lines.append(
             f"{_date(day['forecastDate'])} ({day['week']}): "
@@ -147,6 +210,8 @@ def slim_warnsum(data: dict) -> str:
         # Optional: "type" is the level, sent only for multi-level warnings (e.g. Yellow fire).
         name = " ".join(filter(None, [warning.get("type"), warning["name"]]))
         line = f"{name}: issued {warning['issueTime']}"
+        if warning.get("updateTime"):
+            line += f", updated {warning['updateTime']}"
         # Optional: only some warnings have an expiry time.
         if warning.get("expireTime"):
             line += f", expires {warning['expireTime']}"
@@ -194,13 +259,33 @@ DATASETS = {
 }
 
 
-def slim(data_type: str, data: dict) -> str:
+def slim(
+    data_type: str,
+    data: dict,
+    days: int | None = None,
+    date: str | None = None,
+    stations: list[str] | None = None,
+) -> str:
     """Return the trimmed text for one HKO dataset.
+
+    Args:
+        data_type: HKO dataset type.
+        data: Raw HKO API response.
+        days: Number of forecast days to include for fnd. None includes all
+            days. Other datasets ignore this parameter.
+        date: Select one fnd forecast by date (YYYYMMDD). Omit days when using date.
+        stations: Select rhrread readings by station or rainfall district names.
 
     Raises KeyError or TypeError when HKO's format is not what this module expects.
     """
     dataset = DATASETS[data_type]
-    text = dataset.slim(data)
+    if data_type == "fnd":
+        text = slim_fnd(data, days=days, date=date)
+    elif data_type == "rhrread":
+        text = slim_rhrread(data, stations=stations)
+    else:
+        text = dataset.slim(data)
+
     # Covers both an empty reply ({} or {"swt": []}) and one with only cancelled warnings.
     if not text and dataset.empty_message:
         return dataset.empty_message

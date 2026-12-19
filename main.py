@@ -1,10 +1,28 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import structlog
 from langchain.agents import create_agent
-from langchain.agents.middleware import wrap_model_call
+from langchain.agents.middleware import ModelRequest, dynamic_prompt, wrap_model_call
 from langchain.chat_models import init_chat_model
 from langgraph.checkpoint.memory import InMemorySaver
 
 from config import settings
-from hko_tools import get_hk_weather
+from hko_tools import get_available_stations, get_hk_weather
+from logging_config import Timer, configure_logging
+
+HONG_KONG = ZoneInfo("Asia/Hong_Kong")
+
+
+@dynamic_prompt
+def hong_kong_prompt(request: ModelRequest) -> str:
+    """Refresh the Hong Kong date before each model call."""
+    today = datetime.now(HONG_KONG)
+    return (
+        f"{settings.agent.system_prompt}\n"
+        f"Today in Hong Kong is {today:%Y-%m-%d (%A)}. "
+        "Use this date to interpret relative dates in weather questions."
+    )
 
 
 @wrap_model_call
@@ -25,31 +43,62 @@ chat_llm = init_chat_model(
     temperature=settings.llm.temperature,
 )
 
+tools = [get_hk_weather, get_available_stations]
 agent = create_agent(
     chat_llm,
-    tools=[get_hk_weather],
-    system_prompt=settings.agent.system_prompt,
-    middleware=[keep_recent],
+    tools=tools,
+    middleware=[hong_kong_prompt, keep_recent],
     checkpointer=InMemorySaver(),
 )
 
 
 def main() -> None:
+    configure_logging()
+    logger = structlog.get_logger()
+    logger.info("agent_initialized", model=settings.llm.model, tools=[tool.name for tool in tools])
+
     config = {"configurable": {"thread_id": "abc123"}}
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": "Hi, my name is Marcus"}]}, config
+    # question = "沙田而家幾多度？有冇落雨？"
+
+    # result = agent.invoke(
+    #     {"messages": [{"role": "user", "content": question}]},
+    #     config
+    # )
+
+    # #print(result["messages"][-1].content)
+    # for msg in result["messages"]:
+    #     msg.pretty_print()
+    question = input("請輸入你的問題：")
+    logger.info("question_received", question_length=len(question))
+
+    logger.info("agent_stream_started")
+    timer = Timer()
+    first_text_ms = None
+    try:
+        for token, metadata in agent.stream(
+            {"messages": [{"role": "user", "content": question}]},
+            config=config,
+            stream_mode="messages",
+        ):
+            if metadata.get("langgraph_node") == "model" and token.text:
+                if first_text_ms is None:
+                    first_text_ms = timer.elapsed_ms()
+                print(token.text, end="", flush=True)
+    except Exception as error:
+        print(flush=True)
+        logger.error(
+            "agent_stream_failed",
+            error_type=type(error).__name__,
+            duration_ms=timer.elapsed_ms(),
+            first_text_ms=first_text_ms,
+        )
+        raise
+
+    print(flush=True)
+    logger.info(
+        "agent_stream_completed", duration_ms=timer.elapsed_ms(), first_text_ms=first_text_ms
     )
-    print(result["messages"][-1].content, "\n")
-
-    question = "What's the weather in Hong Kong now? Any warnings?"
-    result = agent.invoke({"messages": [{"role": "user", "content": question}]}, config)
-    print(result["messages"][-1].content, "\n")
-
-    # full stored history
-    for msg in agent.get_state(config).values["messages"]:
-        print(f"{msg.type}: {msg.content}")
 
 
-# Guarded so other modules can import `agent` without triggering LLM calls.
 if __name__ == "__main__":
     main()

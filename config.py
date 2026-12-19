@@ -1,4 +1,4 @@
-"""The one place that reads settings: non-secret values from config.toml, secrets from .env.
+"""Load settings from config.toml, instructions from system_prompt.txt and secrets from .env.
 
 Other modules import `settings` from here instead of reading files or os.environ.
 Everything is validated at import, so a bad value fails at startup, not mid-run.
@@ -28,13 +28,18 @@ class LLMSettings(_Section):
 
 class AgentSettings(_Section):
     keep_turns: int = Field(ge=1)
-    system_prompt: str
+    system_prompt: str = Field(min_length=1)
 
 
 class HKOSettings(_Section):
     weather_url: str
     timeout_seconds: float = Field(gt=0)
+    rhrread_cache_ttl_seconds: int = Field(ge=0)
     default_lang: Literal["en", "tc", "sc"]
+
+
+class LoggingSettings(_Section):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 class LangSmithSettings(_Section):
@@ -45,6 +50,7 @@ class Settings(_Section):
     llm: LLMSettings
     agent: AgentSettings
     hko: HKOSettings
+    logging: LoggingSettings
     langsmith: LangSmithSettings
     # Secrets come only from .env. SecretStr shows "**********" if printed.
     openrouter_api_key: SecretStr
@@ -55,6 +61,9 @@ def load_settings(path: Path = CONFIG_PATH) -> Settings:
     load_dotenv(override=True)
     with path.open("rb") as file:
         data = tomllib.load(file)
+
+    prompt_path = path.with_name("system_prompt.txt")
+    data["agent"]["system_prompt"] = prompt_path.read_text(encoding="utf-8").strip()
 
     settings = Settings(
         **data,

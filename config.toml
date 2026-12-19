@@ -8,15 +8,16 @@ temperature = 0.2            # low: answers should stick to the HKO data
 
 [agent]
 keep_turns = 2 # turns the model sees: previous turn + current turn
-system_prompt = """\
-You are a helpful assistant. For any question about Hong Kong weather, \
-call get_hk_weather and answer only from the data it returns."""
 
 [hko]
 # Hong Kong Observatory Open Data API. No API key needed.
 weather_url = "https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
 timeout_seconds = 10
+rhrread_cache_ttl_seconds = 60 # Set to 0 to disable caching current weather.
 default_lang = "en" # "en", "tc" (繁體中文) or "sc" (简体中文)
+
+[logging]
+level = "INFO" # DEBUG, INFO, WARNING, ERROR, CRITICAL
 
 [langsmith]
 tracing = false
