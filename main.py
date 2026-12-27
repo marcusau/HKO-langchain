@@ -72,6 +72,9 @@ chat_llm = init_chat_model(
     base_url=settings.llm.base_url,
     api_key=settings.openrouter_api_key.get_secret_value(),
     temperature=settings.llm.temperature,
+    # Without an explicit timeout the client waits forever, so retries never start.
+    timeout=settings.llm.timeout_seconds,
+    max_retries=settings.llm.max_retries,
 )
 
 tools = [get_hk_weather, get_available_stations]

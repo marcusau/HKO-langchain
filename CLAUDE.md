@@ -27,7 +27,7 @@ The HKO service is split into small layers. Keep LangChain code out of the HTTP 
 
 | File | Role |
 | --- | --- |
-| `config.toml` | All non-secret settings: `[llm]` (base_url, model, temperature), `[agent]` (keep_turns, system_prompt), `[hko]` (weather_url, timeout_seconds, default_lang), `[langsmith]` (tracing). Never put secrets here. |
+| `config.toml` | All non-secret settings: `[llm]` (base_url, model, temperature, timeout_seconds, max_retries), `[agent]` (keep_turns, system_prompt), `[hko]` (weather_url, timeout_seconds, default_lang), `[langsmith]` (tracing). Never put secrets here. |
 | `config.py` | The only module that reads `config.toml` and `.env`. Validates them with pydantic (unknown keys are rejected) and exposes a frozen `settings` object. Other modules do `from config import settings`; they never read files or `os.environ` themselves. |
 | `hko_client.py` | Plain `requests` client using `settings.hko`. `fetch_hko(data_type, lang)` returns JSON and raises `requests.RequestException` on failure. **No LangChain code here.** |
 | `hko_format.py` | Pure functions that trim raw HKO JSON into short text for the model. `slim(data_type, data)` is the entry point; `DATASETS` maps each `data_type` to a `Dataset(slim, empty_message)`. Access is strict (`data["key"]`), so a format change raises `KeyError`/`TypeError`; `.get()` only for genuinely optional fields, each with a comment. Only trim and lay out, never interpret (e.g. no "will it rain?" keyword checks). **No HTTP or LangChain code here.** |

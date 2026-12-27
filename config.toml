@@ -5,6 +5,8 @@
 base_url = "https://openrouter.ai/api/v1"
 model = "deepseek/deepseek-chat" # OpenRouter model slug
 temperature = 0.2            # low: answers should stick to the HKO data
+timeout_seconds = 30         # max wait for a connection or the next data, not the whole answer
+max_retries = 2              # extra attempts after a timeout, 429 or 5xx
 
 [agent]
 keep_turns = 2 # turns the model sees: previous turn + current turn

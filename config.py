@@ -24,6 +24,8 @@ class LLMSettings(_Section):
     base_url: str
     model: str
     temperature: float = Field(ge=0, le=2)
+    timeout_seconds: float = Field(gt=0)
+    max_retries: int = Field(ge=0)
 
 
 class AgentSettings(_Section):
