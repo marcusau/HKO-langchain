@@ -1,9 +1,15 @@
 from datetime import datetime
-from zoneinfo import ZoneInfo
 from uuid import uuid4
+from zoneinfo import ZoneInfo
+
 import structlog
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelRequest, dynamic_prompt, wrap_model_call
+from langchain.agents.middleware import (
+    ModelCallLimitMiddleware,
+    ModelRequest,
+    dynamic_prompt,
+    wrap_model_call,
+)
 from langchain.chat_models import init_chat_model
 from langgraph.checkpoint.memory import InMemorySaver
 from structlog.contextvars import bound_contextvars
@@ -41,7 +47,16 @@ def log_model_call(request: ModelRequest, handler):
     """Log each model call after trimming the conversation history."""
     logger = structlog.get_logger()
     logger.info("model_call_started", message_count=len(request.messages))
-    return handler(request)
+    timer = Timer()
+    try:
+        response = handler(request)
+    except Exception as error:
+        logger.error(
+            "model_call_failed",
+            error_type=type(error).__name__,
+            duration_ms=timer.elapsed_ms(),
+        )
+        raise
 
 
 chat_llm = init_chat_model(
@@ -56,7 +71,10 @@ tools = [get_hk_weather, get_available_stations]
 agent = create_agent(
     chat_llm,
     tools=tools,
-    middleware=[hong_kong_prompt, keep_recent, log_model_call],
+    middleware=[ModelCallLimitMiddleware( run_limit=settings.agent.max_model_calls, exit_behavior="error",),
+                hong_kong_prompt, 
+                keep_recent, 
+                log_model_call],
     checkpointer=InMemorySaver(),
 )
 

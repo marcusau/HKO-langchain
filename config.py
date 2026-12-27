@@ -28,6 +28,7 @@ class LLMSettings(_Section):
 
 class AgentSettings(_Section):
     keep_turns: int = Field(ge=1)
+    max_model_calls: int = Field(ge=1)   # 新增
     system_prompt: str = Field(min_length=1)
 
 

@@ -8,6 +8,7 @@ temperature = 0.2            # low: answers should stick to the HKO data
 
 [agent]
 keep_turns = 2 # turns the model sees: previous turn + current turn
+max_model_calls = 8 # per question; stops a runaway tool loop
 
 [hko]
 # Hong Kong Observatory Open Data API. No API key needed.
