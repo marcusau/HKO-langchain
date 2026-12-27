@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "cachetools>=8.0.5",
+    "isort>=9.0.2",
     "jupyter>=1.1.1",
     "langchain>=1.5.0",
     "langchain-core>=1.8.1",
