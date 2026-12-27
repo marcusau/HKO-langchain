@@ -6,6 +6,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRequest, dynamic_prompt, wrap_model_call
 from langchain.chat_models import init_chat_model
 from langgraph.checkpoint.memory import InMemorySaver
+from structlog.contextvars import bound_contextvars
 
 from config import settings
 from hko_tools import get_available_stations, get_hk_weather
@@ -63,9 +64,14 @@ agent = create_agent(
 def main() -> None:
     configure_logging()
     logger = structlog.get_logger()
-    logger.info("agent_initialized", model=settings.llm.model, tools=[tool.name for tool in tools])
+    logger.info(
+        "agent_initialized",
+        model=settings.llm.model,
+        tools=[tool.name for tool in tools],
+    )
 
-    config = {"configurable": {"thread_id": "abc123"}}
+    thread_id = "abc123"  # 新增：之後改成動態
+    config = {"configurable": {"thread_id": thread_id}}  # 改用變數
     # question = "沙田而家幾多度？有冇落雨？"
 
     # result = agent.invoke(
@@ -77,35 +83,39 @@ def main() -> None:
     # for msg in result["messages"]:
     #     msg.pretty_print()
     question = input("請輸入你的問題：")
-    logger.info("question_received", question_length=len(question))
 
-    logger.info("agent_stream_started")
-    timer = Timer()
-    first_text_ms = None
-    try:
-        for token, metadata in agent.stream(
-            {"messages": [{"role": "user", "content": question}]},
-            config=config,
-            stream_mode="messages",
-        ):
-            if metadata.get("langgraph_node") == "model" and token.text:
-                if first_text_ms is None:
-                    first_text_ms = timer.elapsed_ms()
-                print(token.text, end="", flush=True)
-    except Exception as error:
+    with bound_contextvars(thread_id=thread_id):  # 新增
+        logger.info("question_received", question_length=len(question))
+
+        logger.info("agent_stream_started")
+        timer = Timer()
+        first_text_ms = None
+        try:
+            for token, metadata in agent.stream(
+                {"messages": [{"role": "user", "content": question}]},
+                config=config,
+                stream_mode="messages",
+            ):
+                if metadata.get("langgraph_node") == "model" and token.text:
+                    if first_text_ms is None:
+                        first_text_ms = timer.elapsed_ms()
+                    print(token.text, end="", flush=True)
+        except Exception as error:
+            print(flush=True)
+            logger.error(
+                "agent_stream_failed",
+                error_type=type(error).__name__,
+                duration_ms=timer.elapsed_ms(),
+                first_text_ms=first_text_ms,
+            )
+            raise
+
         print(flush=True)
-        logger.error(
-            "agent_stream_failed",
-            error_type=type(error).__name__,
+        logger.info(
+            "agent_stream_completed",
             duration_ms=timer.elapsed_ms(),
             first_text_ms=first_text_ms,
         )
-        raise
-
-    print(flush=True)
-    logger.info(
-        "agent_stream_completed", duration_ms=timer.elapsed_ms(), first_text_ms=first_text_ms
-    )
 
 
 if __name__ == "__main__":
