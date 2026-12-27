@@ -1,6 +1,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
-
+from uuid import uuid4
 import structlog
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRequest, dynamic_prompt, wrap_model_call
@@ -84,7 +84,7 @@ def main() -> None:
     #     msg.pretty_print()
     question = input("請輸入你的問題：")
 
-    with bound_contextvars(thread_id=thread_id):  # 新增
+    with bound_contextvars(thread_id=thread_id, request_id=str(uuid4())):  # 新增
         logger.info("question_received", question_length=len(question))
 
         logger.info("agent_stream_started")
