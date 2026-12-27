@@ -1,7 +1,6 @@
 """LangChain tools that let the agent query the Hong Kong Observatory."""
 
 import json
-import logging
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -16,8 +15,7 @@ from hko_format import extract_stations, slim
 from logging_config import Timer
 
 logger = structlog.get_logger()
-# Keep the existing raw-fallback warning available to standard logging consumers.
-fallback_logger = logging.getLogger(__name__)
+
 
 # Shown to the model before raw JSON, so it knows to read the data itself.
 RAW_FALLBACK_NOTE = "Could not summarise this HKO response; raw data follows."
@@ -165,7 +163,7 @@ def get_hk_weather(
     except (KeyError, TypeError, AttributeError) as error:
         # HKO changed its format. Keep answering from the raw data, but log it so
         # hko_format.py gets updated; the user would not otherwise notice.
-        fallback_logger.warning("Could not slim HKO %s (%s): %r", data_type, lang, error)
+        log.warning("hko_format_unexpected", error=repr(error))
         # ensure_ascii=False keeps Chinese readable and uses fewer tokens.
         result = f"{RAW_FALLBACK_NOTE}\n{json.dumps(data, ensure_ascii=False)}"
         log.info("tool_completed", output="raw_fallback", duration_ms=timer.elapsed_ms())
