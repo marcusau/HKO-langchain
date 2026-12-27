@@ -58,9 +58,13 @@ def log_model_call(request: ModelRequest, handler):
         )
         raise
     message = response.result[-1]
+    usage = message.usage_metadata or {}
     logger.info(
         "model_call_completed",
         tool_calls=[call["name"] for call in message.tool_calls],
+        input_tokens=usage.get("input_tokens"),
+        output_tokens=usage.get("output_tokens"),
+        total_tokens=usage.get("total_tokens"),
         duration_ms=timer.elapsed_ms(),
     )
     return response
@@ -75,6 +79,7 @@ chat_llm = init_chat_model(
     # Without an explicit timeout the client waits forever, so retries never start.
     timeout=settings.llm.timeout_seconds,
     max_retries=settings.llm.max_retries,
+    stream_usage=True,
 )
 
 tools = [get_hk_weather, get_available_stations]
