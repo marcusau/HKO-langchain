@@ -57,7 +57,14 @@ def log_model_call(request: ModelRequest, handler):
             duration_ms=timer.elapsed_ms(),
         )
         raise
-
+    message = response.result[-1]
+    logger.info(
+        "model_call_completed",
+        tool_calls=[call["name"] for call in message.tool_calls],
+        duration_ms=timer.elapsed_ms(),
+    )
+    return response
+    
 
 chat_llm = init_chat_model(
     settings.llm.model,  # OpenRouter's model slug
