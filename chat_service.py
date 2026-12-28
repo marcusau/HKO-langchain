@@ -53,3 +53,26 @@ async def chat_stream(agent, message: str, thread_id: str) -> AsyncIterator[Chat
         duration_ms=timer.elapsed_ms(),
         first_text_ms=first_text_ms,
     )
+
+
+async def chat(agent, message: str, thread_id: str) -> str:
+    """Return the complete answer for one question."""
+    logger = structlog.get_logger()
+    logger.info("chat_started", question_length=len(message))
+    timer = Timer()
+    try:
+        result = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": message}]},
+            config={"configurable": {"thread_id": thread_id}},
+        )
+    except Exception as error:
+        logger.error(
+            "chat_failed",
+            error_type=type(error).__name__,
+            duration_ms=timer.elapsed_ms(),
+        )
+        raise
+
+    logger.info("chat_completed", duration_ms=timer.elapsed_ms())
+    # The result holds the whole conversation; the last message is the final answer.
+    return str(result["messages"][-1].text)
