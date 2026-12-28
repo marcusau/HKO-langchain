@@ -28,23 +28,23 @@ def hong_kong_prompt(request: ModelRequest) -> str:
 
 
 @wrap_model_call
-def keep_recent(request, handler):
+async def keep_recent(request, handler):
     # Keep the last `keep_turns` turns (default: previous + current). Cut by turns,
     # not by message count, because a turn that uses tools has a variable number of messages.
     keep_turns = settings.agent.keep_turns
     turn_starts = [i for i, m in enumerate(request.messages) if m.type == "human"]
     start = turn_starts[-keep_turns] if len(turn_starts) >= keep_turns else 0
-    return handler(request.override(messages=request.messages[start:]))
+    return await handler(request.override(messages=request.messages[start:]))
 
 
 @wrap_model_call
-def log_model_call(request: ModelRequest, handler):
+async def log_model_call(request: ModelRequest, handler):
     """Log each model call after trimming the conversation history."""
     logger = structlog.get_logger()
     logger.info("model_call_started", message_count=len(request.messages))
     timer = Timer()
     try:
-        response = handler(request)
+        response = await handler(request)
     except Exception as error:
         logger.error(
             "model_call_failed",
