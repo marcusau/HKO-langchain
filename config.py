@@ -40,6 +40,8 @@ class HKOSettings(_Section):
     rhrread_cache_ttl_seconds: int = Field(ge=0)
     default_lang: Literal["en", "tc", "sc"]
 
+class ServerSettings(_Section):
+    max_message_chars: int = Field(ge=1)
 
 class LoggingSettings(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -53,6 +55,7 @@ class Settings(_Section):
     llm: LLMSettings
     agent: AgentSettings
     hko: HKOSettings
+    server: ServerSettings
     logging: LoggingSettings
     langsmith: LangSmithSettings
     # Secrets come only from .env. SecretStr shows "**********" if printed.
