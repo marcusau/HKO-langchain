@@ -20,7 +20,11 @@ def configure_logging(level: int | None = None) -> None:
             structlog.contextvars.merge_contextvars,  # 新增
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", utc=True),
-            structlog.dev.ConsoleRenderer(colors=sys.stderr.isatty()),
+            structlog.dev.ConsoleRenderer(
+                colors=sys.stderr.isatty(),
+                # Rich tracebacks print local variables, which would leak the question text.
+                exception_formatter=structlog.dev.plain_traceback,
+            ),
         ],
         logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
     )
