@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.12.5",
     "python-dotenv>=1.2.4",
     "requests>=2.32",
+    "rich>=15.0.0",
     "sqlalchemy>=2.1.9",
     "structlog>=26.1.0",
     "tavily-python>=0.8.5",
