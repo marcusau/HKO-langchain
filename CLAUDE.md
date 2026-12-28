@@ -27,13 +27,16 @@ The HKO service is split into small layers. Keep LangChain code out of the HTTP 
 
 | File | Role |
 | --- | --- |
-| `config.toml` | All non-secret settings: `[llm]` (base_url, model, temperature, timeout_seconds, max_retries), `[agent]` (keep_turns, system_prompt), `[hko]` (weather_url, timeout_seconds, default_lang), `[langsmith]` (tracing). Never put secrets here. |
-| `config.py` | The only module that reads `config.toml` and `.env`. Validates them with pydantic (unknown keys are rejected) and exposes a frozen `settings` object. Other modules do `from config import settings`; they never read files or `os.environ` themselves. |
-| `hko_client.py` | Plain `requests` client using `settings.hko`. `fetch_hko(data_type, lang)` returns JSON and raises `requests.RequestException` on failure. **No LangChain code here.** |
+| `config.toml` | All non-secret settings: `[llm]` (base_url, model, temperature, timeout_seconds, max_retries), `[agent]` (keep_turns, max_model_calls), `[hko]` (weather_url, timeout_seconds, rhrread_cache_ttl_seconds, default_lang), `[logging]` (level), `[langsmith]` (tracing). Never put secrets here. |
+| `system_prompt.txt` | The agent's system prompt. `config.py` loads it into `settings.agent.system_prompt`. |
+| `config.py` | The only module that reads `config.toml`, `system_prompt.txt` and `.env`. Validates them with pydantic (unknown keys are rejected) and exposes a frozen `settings` object. Other modules do `from config import settings`; they never read files or `os.environ` themselves. |
+| `hko_client.py` | Plain `requests` client using `settings.hko`. `fetch_hko(data_type, lang)` returns JSON and raises `requests.RequestException` on failure. `rhrread` responses are cached in memory per language for `rhrread_cache_ttl_seconds` (0 disables it); other datasets are always fetched. **No LangChain code here.** |
 | `hko_format.py` | Pure functions that trim raw HKO JSON into short text for the model. `slim(data_type, data)` is the entry point; `DATASETS` maps each `data_type` to a `Dataset(slim, empty_message)`. Access is strict (`data["key"]`), so a format change raises `KeyError`/`TypeError`; `.get()` only for genuinely optional fields, each with a comment. Only trim and lay out, never interpret (e.g. no "will it rain?" keyword checks). **No HTTP or LangChain code here.** |
-| `hko_tools.py` | LangChain tool `get_hk_weather` (`@tool`). Calls `fetch_hko`, then `slim`, and returns the trimmed text. On request errors it returns an error string. If `slim` raises (HKO format changed), it logs a warning and returns `RAW_FALLBACK_NOTE` plus the raw JSON (`ensure_ascii=False`), so the model can still answer. |
+| `hko_tools.py` | LangChain tools (`@tool`). `get_available_stations` lists the exact station and district names. `get_hk_weather` calls `fetch_hko`, then `slim`, and returns the trimmed text. On request errors it returns an error string. If `slim` raises (HKO format changed), it logs `hko_format_unexpected` and returns `RAW_FALLBACK_NOTE` plus the raw JSON (`ensure_ascii=False`), so the model can still answer. |
+| `logging_config.py` | `configure_logging()` sets up structlog once at startup, writing to stderr so stdout holds only the answer. `Timer` measures `duration_ms`. |
+| `main.py` | CLI entry point: builds the model, middleware and agent, asks one question and streams the answer. |
 
-### HKO tool: `get_hk_weather(data_type, lang)`
+### HKO tool: `get_hk_weather(data_type, lang, days, date, stations)`
 
 `data_type` is one of:
 
@@ -45,6 +48,11 @@ The HKO service is split into small layers. Keep LangChain code out of the HTTP 
 - `swt`: special weather tips
 
 `lang` is `en`, `tc` (Traditional Chinese) or `sc` (Simplified Chinese). The model should match the user's language. An empty response from a warning or tips dataset (`{}` or `{"swt": []}`) means nothing is in force; `slim` turns it into that dataset's `empty_message`.
+
+Optional filters, rejected with an error string when used with another `data_type`:
+
+- `days` (1-9) or `date` (`YYYYMMDD`): `fnd` only, never both.
+- `stations`: `rhrread` only. Names must match HKO's exactly, so the model calls `get_available_stations` first, with the same `lang`.
 
 When adding a tool, follow the same pattern: a thin `@tool` wrapper in `hko_tools.py`, with the HTTP logic in `hko_client.py` and any trimming in `hko_format.py`. The docstring is what the model sees, so keep each argument documented.
 
@@ -58,9 +66,19 @@ When adding a `data_type`: save real `en` and `tc` responses to `tests/fixtures/
 
 ### Agent behavior
 
-- System prompt (`[agent] system_prompt`): for any Hong Kong weather question, call `get_hk_weather` and answer only from the data it returns.
+- System prompt (`system_prompt.txt`): for any Hong Kong weather question, use the HKO tools, answer only from the data they return, and credit the Observatory with the update time.
+- Middleware order matters, outermost first: `ModelCallLimitMiddleware` (raises after `max_model_calls` model calls per question), `hong_kong_prompt` (adds today's Hong Kong date), `keep_recent`, `log_model_call` (last, so it counts the trimmed messages).
+- LLM timeout and retries come from `[llm]` and are handled by the OpenAI client. Do not add `ModelRetryMiddleware` on top; the attempts would multiply.
 - `keep_recent` is a `@wrap_model_call` middleware. It trims what the model sees to the last `keep_turns` turns (default 2: **previous turn plus the current turn**). It cuts by `human` message boundaries, not by message count, so a tool-using turn is never split (an `AIMessage` with `tool_calls` must stay with its `ToolMessage`). The stored history stays complete.
 - Conversations are separated by `config = {"configurable": {"thread_id": ...}}`.
+
+### Logging
+
+- Use `structlog.get_logger()`, not the standard `logging` module, whose lines miss the timestamp, `request_id` and `thread_id`.
+- `main.py` binds `thread_id` (one conversation) and `request_id` (one question) with `bound_contextvars`, so every log line inside carries both.
+- Log short snake_case event names with key-value fields. Never log API keys, prompts, answers or the question text (only its length). Tool parameters go to `DEBUG`.
+- `model_call_completed` includes token counts. `None` means the provider sent no usage; do not turn it into 0. `stream_usage=True` is needed because it is off by default with a custom `base_url`.
+- In tests, check log events with `structlog.testing.capture_logs`; `caplog` does not see structlog output.
 
 ## Configuration
 
